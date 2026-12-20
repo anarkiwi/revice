@@ -1,7 +1,7 @@
 FROM debian:bookworm-slim AS deps
 RUN apt-get update && apt-get install -y --no-install-recommends \
     autoconf automake build-essential byacc dos2unix file flex libasound2-dev \
-    libevdev-dev libglib2.0-dev libpng-dev pkg-config texinfo xa65 zlib1g-dev \
+    libcurl4-openssl-dev libpulse-dev libevdev-dev libglib2.0-dev libpng-dev pkg-config texinfo xa65 zlib1g-dev \
     && rm -rf /var/lib/apt/lists/*
 
 FROM deps AS check
