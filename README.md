@@ -279,3 +279,12 @@ connect).
 ## License
 
 GPL-2.0-or-later, matching VICE. See `LICENSE`.
+
+### Keyboard data
+
+Regenerate the C64 matrix with the vice-driver version pinned in CI.
+Special keys outside the 8×8 matrix use VICE-specific identifiers.
+
+```sh
+python libs/keymatrix/matrix.py > libs/keymatrix/src/matrix.inc
+```

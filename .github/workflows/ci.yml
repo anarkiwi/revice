@@ -18,6 +18,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Verify keyboard data
+        run: |
+          pip install vice-driver==0.9.0
+          python libs/keymatrix/matrix.py | diff -u libs/keymatrix/src/matrix.inc -
       - name: configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
       - name: build
