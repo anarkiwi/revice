@@ -30,3 +30,17 @@ When updating a pin, apply to a fresh tree, reconcile failed hunks, then
 regenerate each patch with git diff relative to its upstream vice directory.
 Keep the shared and profile file lists disjoint. Run the integration matrix
 and the asid-vice headless image tests before importing the new sources.
+
+## Checking idle ASID delivery
+
+Capture an isolated ALSA loopback port with aseqdump. Play the following
+BASIC line at normal speed in x64sc with ASID enabled, allow playback
+to finish, then quit to emit the stop message.
+
+```basic
+FOR I=1 TO 15:POKE 54296,I:FOR J=1 TO 40:NEXT:NEXT
+```
+
+Run `awk -f integration/vice/check-asid.awk capture.txt` on the capture.
+It checks each register and value, including the last write when the SID
+goes idle. Standard and short messages can be tested in separate runs.
