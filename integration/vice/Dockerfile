@@ -10,7 +10,8 @@ COPY . .
 RUN ./autogen.sh && ./configure --disable-arch --enable-headlessui --with-alsa \
     --disable-html-docs --disable-realdevice --disable-rs232 \
     && export MAKEFLAGS="-j$(nproc)" \
-    && make -C src/monitor libmonitor.a \
+    && make -C src/monitor \
+    && make -C src/c64 psiddrv.h \
     && make -C src/c64 libc64sc.a libvsid.a \
     && make -C src/arch/shared/sounddrv libsounddrv.a \
     && ar t src/monitor/libmonitor.a | grep -qx mon_keymatrix.o \
