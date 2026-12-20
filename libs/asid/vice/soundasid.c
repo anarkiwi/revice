@@ -213,16 +213,8 @@ static int asid_init(const char *param, int *speed, int *fragsize, int *fragnr,
   return 0;
 }
 
-static int asid_dump2(CLOCK clks, CLOCK irq_clks, CLOCK nmi_clks,
-                      uint8_t chipno, uint16_t addr, uint8_t byte) {
-  CLOCK irq_clk;
-  uint8_t reg;
-
-  if (chipno >= ASID_CHIPS) {
-    return 0;
-  }
-
-  irq_clk = maincpu_int_status->irq_clk;
+static void asid_flush_irq(uint8_t chipno) {
+  CLOCK irq_clk = maincpu_int_status->irq_clk;
 
   if (asid_should_flush_on_irq(irq_clk, asid_timing[chipno].last_irq)) {
     uint64_t now = get_clock();
@@ -246,8 +238,15 @@ static int asid_dump2(CLOCK clks, CLOCK irq_clks, CLOCK nmi_clks,
     }
     asid_core_flush(&asid, chipno, (uint64_t)n, asid_emit, NULL);
   }
+}
 
-  reg = addr & 0x1f;
+static int asid_dump2(CLOCK clks, CLOCK irq_clks, CLOCK nmi_clks,
+                      uint8_t chipno, uint16_t addr, uint8_t byte) {
+  uint8_t reg = addr & 0x1f;
+  if (chipno >= ASID_CHIPS) {
+    return 0;
+  }
+  asid_flush_irq(chipno);
   if (reg > ASID_MAX_SID_REG) {
     return 0;
   }
@@ -256,7 +255,15 @@ static int asid_dump2(CLOCK clks, CLOCK irq_clks, CLOCK nmi_clks,
   return 0;
 }
 
-static int asid_write(int16_t *pbuf, size_t nr) { return 0; }
+static int asid_write(int16_t *pbuf, size_t nr) {
+  /* A completed IRQ can have no subsequent SID writes. */
+  for (uint8_t chip = 0; chip < ASID_CHIPS; ++chip) {
+    if (asid.chip[chip].dirty_count) {
+      asid_flush_irq(chip);
+    }
+  }
+  return 0;
+}
 
 static void asid_close(void) {
   if (seq) {
