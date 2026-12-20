@@ -1,0 +1,598 @@
+diff --git a/src/c64/vsidcpu.c b/src/c64/vsidcpu.c
+index 0c998334..199ea7bc 100644
+--- a/src/c64/vsidcpu.c
++++ b/src/c64/vsidcpu.c
+@@ -33,6 +33,8 @@
+ #include "c64pla.h"
+ #endif
+ 
++#include "soundbustrace.h"
++
+ /* ------------------------------------------------------------------------- */
+ 
+ /* MACHINE_STUFF should define/undef
+@@ -63,6 +65,8 @@ static void memmap_mem_store(unsigned int addr, unsigned int value)
+     } else {
+         monitor_memmap_store(addr, MEMMAP_RAM_W);
+     }
++    bustrace_observe_access((uint16_t)addr, (uint8_t)value,
++                            REVICE_BUSTRACE_RW_WRITE);
+     (*_mem_write_tab_ptr[(addr) >> 8])((uint16_t)(addr), (uint8_t)(value));
+ }
+ 
+@@ -73,6 +77,8 @@ static void memmap_mem_store_dummy(unsigned int addr, unsigned int value)
+     } else {
+         monitor_memmap_store(addr, MEMMAP_RAM_W);
+     }
++    bustrace_observe_access((uint16_t)addr, (uint8_t)value,
++                            REVICE_BUSTRACE_RW_WRITE | REVICE_BUSTRACE_RW_DUMMY);
+     (*_mem_write_tab_ptr_dummy[(addr) >> 8])((uint16_t)(addr), (uint8_t)(value));
+ }
+ 
+@@ -103,21 +109,32 @@ static void memmap_mark_read(unsigned int addr)
+ 
+ static uint8_t memmap_mem_read(unsigned int addr)
+ {
++    uint8_t bustrace_rw = (memmap_state & MEMMAP_STATE_OPCODE)
++                          ? REVICE_BUSTRACE_RW_OPCODE : 0;
++    uint8_t value;
+     memmap_mark_read(addr);
+-    return (*_mem_read_tab_ptr[(addr) >> 8])((uint16_t)(addr));
++    value = (*_mem_read_tab_ptr[(addr) >> 8])((uint16_t)(addr));
++    bustrace_observe_access((uint16_t)addr, value, bustrace_rw);
++    return value;
+ }
+ 
+ static uint8_t memmap_mem_read_dummy(unsigned int addr)
+ {
++    uint8_t value;
+     memmap_mark_read(addr);
+-    return (*_mem_read_tab_ptr_dummy[(addr) >> 8])((uint16_t)(addr));
++    value = (*_mem_read_tab_ptr_dummy[(addr) >> 8])((uint16_t)(addr));
++    bustrace_observe_access((uint16_t)addr, value, REVICE_BUSTRACE_RW_DUMMY);
++    return value;
+ }
+ 
+ /* used (just) for opcode fetches */
+ static uint8_t memmap_mem_read_opcode(unsigned int addr)
+ {
++    uint8_t value;
+     memmap_mark_read(addr);
+-    return (*_mem_read_tab_ptr_opcode[(addr) >> 8])((uint16_t)(addr));
++    value = (*_mem_read_tab_ptr_opcode[(addr) >> 8])((uint16_t)(addr));
++    bustrace_observe_access((uint16_t)addr, value, REVICE_BUSTRACE_RW_OPCODE);
++    return value;
+ }
+ #endif
+ 
+diff --git a/src/monitor/mon_breakpoint.c b/src/monitor/mon_breakpoint.c
+index aacd4a96..c626c742 100644
+--- a/src/monitor/mon_breakpoint.c
++++ b/src/monitor/mon_breakpoint.c
+@@ -555,8 +555,6 @@ bool mon_breakpoint_check_checkpoint(MEMSPACE mem, unsigned int addr, unsigned i
+ 
+             cp->hit_count++;
+ 
+-            mon_breakpoint_event(cp);
+-
+             if (cp->stop) {
+                 must_stop = TRUE;
+                 action_str = "Stop on";
+@@ -564,45 +562,50 @@ bool mon_breakpoint_check_checkpoint(MEMSPACE mem, unsigned int addr, unsigned i
+                 action_str = "Trace";
+             }
+ 
+-            mon_out("#%d (%s %5s %04x) ", cp->checknum, action_str, op_str, addr);
++            /* Silent checkpoints retain hit counting, stopping and temporary removal. */
++            if (!cp->silent) {
++                mon_breakpoint_event(cp);
++
++                mon_out("#%d (%s %5s %04x) ", cp->checknum, action_str, op_str, addr);
+ 
+-            if (mon_interfaces[mem]->get_line_cycle != NULL) {
+-                unsigned int line, cycle;
+-                int half_cycle;
++                if (mon_interfaces[mem]->get_line_cycle != NULL) {
++                    unsigned int line, cycle;
++                    int half_cycle;
+ 
+-                mon_interfaces[mem]->get_line_cycle(&line, &cycle, &half_cycle);
++                    mon_interfaces[mem]->get_line_cycle(&line, &cycle, &half_cycle);
+ 
+-                if (half_cycle == -1) {
+-                    mon_out(" %3u/$%03x, %3u/$%02x\n",
+-                            line, line, cycle, cycle);
++                    if (half_cycle == -1) {
++                        mon_out(" %3u/$%03x, %3u/$%02x\n",
++                                line, line, cycle, cycle);
++                    } else {
++                        mon_out(" %3u/$%03x, %3u/$%02x %i\n",
++                                line, line, cycle, cycle, half_cycle);
++                    }
+                 } else {
+-                    mon_out(" %3u/$%03x, %3u/$%02x %i\n",
+-                            line, line, cycle, cycle, half_cycle);
++                    mon_out("\n");
+                 }
+-            } else {
+-                mon_out("\n");
+-            }
+ 
+-            /* always disassemble using CPU bank */
+-            if (mon_interfaces[mem]->mem_bank_from_name != NULL) {
+-                mon_interfaces[mem]->current_bank = mon_interfaces[mem]->mem_bank_from_name("cpu");
+-            } else {
+-                mon_interfaces[mem]->current_bank = 0;
+-            }
++                /* always disassemble using CPU bank */
++                if (mon_interfaces[mem]->mem_bank_from_name != NULL) {
++                    mon_interfaces[mem]->current_bank = mon_interfaces[mem]->mem_bank_from_name("cpu");
++                } else {
++                    mon_interfaces[mem]->current_bank = 0;
++                }
+ 
+-            if (is_loadstore) {
+-                mon_disassemble_with_regdump(mem, loadstorepc);
+-            } else if (!is_loadstore || cp->stop) {
+-                mon_disassemble_with_regdump(mem, instpc);
+-            }
+-            mon_interfaces[mem]->current_bank = monbank; /* restore value used in monitor */
+-
+-            if (cp->command) {
+-                MEMSPACE tmpmem = default_memspace;
+-                mon_out("Executing: %s\n", cp->command);
+-                default_memspace = mem;
+-                parse_and_execute_line(cp->command);
+-                default_memspace = tmpmem;
++                if (is_loadstore) {
++                    mon_disassemble_with_regdump(mem, loadstorepc);
++                } else if (!is_loadstore || cp->stop) {
++                    mon_disassemble_with_regdump(mem, instpc);
++                }
++                mon_interfaces[mem]->current_bank = monbank; /* restore value used in monitor */
++
++                if (cp->command) {
++                    MEMSPACE tmpmem = default_memspace;
++                    mon_out("Executing: %s\n", cp->command);
++                    default_memspace = mem;
++                    parse_and_execute_line(cp->command);
++                    default_memspace = tmpmem;
++                }
+             }
+ 
+             if (cp->temporary) {
+@@ -676,6 +679,10 @@ int breakpoint_add_checkpoint(MON_ADDR start_addr, MON_ADDR end_addr,
+     new_cp->check_store = memory_op & e_store;
+     new_cp->check_exec = memory_op & e_exec;
+     new_cp->temporary = is_temp;
++    /* Default: emit per-hit event/print. binmon CHECKPOINT_SET handler
++     * can override this after creation when its extended body opts in
++     * (see monitor_binary_process_checkpoint_set). */
++    new_cp->silent = false;
+ 
+     mem = addr_memspace(start_addr);
+     add_to_checkpoint_list(&all_checkpoints, new_cp);
+diff --git a/src/monitor/mon_command.c b/src/monitor/mon_command.c
+index 0eee90ea..a96a147b 100644
+--- a/src/monitor/mon_command.c
++++ b/src/monitor/mon_command.c
+@@ -310,7 +310,31 @@ static const mon_cmds_t mon_cmd_array[] = {
+       " 'restore' presses the RESTORE key, 'clear' releases all keys pressed"
+       " with this command. Without arguments the current matrix is shown,"
+       " with '#' marking keys pressed by this command and '*' keys pressed"
+-      " on the host keyboard.",
++      " on the host keyboard.\n"
++      "Inject keypresses directly into the C64 keyboard matrix (the layer the"
++      " CIA1 reads), so programs that scan the matrix without using KERNAL"
++      " routines still see them. Sub-commands:\n"
++      "  keymatrix tap <key>... [for <frames>]\n"
++      "        Press the listed keys (chord) and release as soon as the\n"
++      "        program reads CIA1 in a way that sampled an injected bit;\n"
++      "        if no such read happens, release after a safety timeout (60\n"
++      "        frames default; override with `for <frames>` for a fixed\n"
++      "        duration that ignores observation).\n"
++      "  keymatrix press <key>...\n"
++      "        Sticky press; bits stay set until you `keymatrix release`.\n"
++      "  keymatrix release [<key>...]\n"
++      "        Release listed keys, or every matrix bit if no keys given.\n"
++      "  keymatrix poke <row> <col> <0|1>\n"
++      "        Raw matrix-bit poke (escape hatch for unmapped keys or for\n"
++      "        non-C64 machines).\n"
++      "  keymatrix show\n"
++      "        Print the live matrix and the last/current tap report\n"
++      "        (CIA1 read counts, what released, after how many frames).\n"
++      "  keymatrix names\n"
++      "        List the recognised C64 key names (case-insensitive).\n"
++      "Keys can be symbolic (A, F1, LSHIFT, RUNSTOP, RESTORE, ...) or a\n"
++      "raw `<row>,<col>` pair like 7,7. Combine for chords:\n"
++      "  keymatrix tap lshift a",
+       NO_FILENAME_ARG
+     },
+ 
+@@ -323,6 +347,19 @@ static const mon_cmds_t mon_cmd_array[] = {
+       " given. Without arguments the current values are shown.",
+       NO_FILENAME_ARG
+     },
++    { "screenscrape", "scrscr",
++      "[raw]",
++      "Emit the current C64 screen state in a form an external app can"
++      " consume: VIC-II video mode, the screen RAM at the live screen pointer"
++      " (D018 + VIC bank), the color RAM, and the active 2 KiB character set"
++      " (from chargen ROM or RAM, with metadata indicating which). The text"
++      " monitor renders a 40x25 ASCII grid by default; pass `raw` for a hex"
++      " dump of screen RAM. The same data is available efficiently as a"
++      " single-shot binary read via the binmon SCREEN_GET (0x77) opcode.\n"
++      "C64 only.",
++      NO_FILENAME_ARG
++    },
++
+ 
+     { "warp", "",
+       "[on|off|toggle]",
+diff --git a/src/monitor/mon_lex.l b/src/monitor/mon_lex.l
+index eb4b2902..5742b94c 100644
+--- a/src/monitor/mon_lex.l
++++ b/src/monitor/mon_lex.l
+@@ -128,7 +128,7 @@ send:
+ 
+ HDIGIT  [0-9a-f]
+ 
+-%x FNAME CMD STR ROL ROLQ ASM_MODE COND_MODE REG_ASGN LABEL_ASGN BNAME CTYPE RADIX
++%x FNAME CMD STR ROL ROLQ ASM_MODE COND_MODE REG_ASGN LABEL_ASGN BNAME CTYPE RADIX KMX_VERB
+ 
+ %%
+ 
+@@ -195,7 +195,7 @@ HDIGIT  [0-9a-f]
+         joystick|joy    { BEGIN(INITIAL);       return CMD_JOYSTICK; }
+         jpdb            { BEGIN(INITIAL);       return CMD_JPDB; }
+         keybuf          { BEGIN(ROL);           return CMD_KEYBUF; }
+-        keymatrix|km    { BEGIN(INITIAL);       return CMD_KEYMATRIX; }
++        keymatrix|km    { BEGIN(KMX_VERB);      return CMD_KEYMATRIX; }
+         list            { BEGIN(INITIAL);       return CMD_LIST; }
+         load|l          { BEGIN(FNAME);         return CMD_LOAD; }
+         loadbasic|ldb   { BEGIN(FNAME);         return CMD_BASICLOAD; }
+@@ -229,6 +229,7 @@ HDIGIT  [0-9a-f]
+         save|s          { BEGIN(FNAME);         return CMD_SAVE; }
+         save_labels|sl  { BEGIN(FNAME);         return CMD_SAVE_LABELS; }
+         screen|sc       { BEGIN(INITIAL);       return CMD_SCREEN; }
++        screenscrape|scrscr { BEGIN(ROL);       return CMD_SCREENSCRAPE; }
+         screenshot|scrsh { BEGIN(FNAME);        return CMD_SCREENSHOT; }
+         show_labels|shl { BEGIN(INITIAL);       return CMD_SHOW_LABELS; }
+         sidefx|sfx      { BEGIN(INITIAL);       return CMD_SIDEFX; }
+@@ -256,6 +257,19 @@ HDIGIT  [0-9a-f]
+             }
+         maincpu_trace   { BEGIN(INITIAL);       return CMD_MAINCPU_TRACE; }
+ }
++
++ /* sub-verbs for the `keymatrix` command. Their argument tail (if any) is
++    captured as a rest-of-line token and parsed by mon_keymatrix.c. */
++<KMX_VERB>{
++        tap     { BEGIN(ROL);     return KMX_TAP; }
++        press   { BEGIN(ROL);     return KMX_PRESS; }
++        release { BEGIN(ROL);     return KMX_RELEASE; }
++        poke    { BEGIN(ROL);     return KMX_POKE; }
++        show    { BEGIN(INITIAL); return KMX_SHOW; }
++        names   { BEGIN(INITIAL); return KMX_NAMES; }
++        [^ \t\n] { yyless(0); BEGIN(INITIAL); }
++}
++
+  /* this is not a real command, but could be a label name for a label assignment */
+ <CMD>[_a-zA-Z][_a-zA-Z0-9]* { BEGIN(LABEL_ASGN); yylval.str = lib_strdup(yytext); return CMD_LABEL_ASGN; }
+ 
+diff --git a/src/monitor/mon_parse.y b/src/monitor/mon_parse.y
+index e12ff2bc..6068523f 100644
+--- a/src/monitor/mon_parse.y
++++ b/src/monitor/mon_parse.y
+@@ -59,6 +59,8 @@ char *alloca();
+ #include "mon_drive.h"
+ #include "mon_file.h"
+ #include "mon_input.h"
++#include "mon_keymatrix.h"
++#include "mon_screen.h"
+ #include "mon_memmap.h"
+ #include "mon_memory.h"
+ #include "mon_register.h"
+@@ -148,6 +150,8 @@ void set_yydebug(int val);
+ %token CMD_LOAD_LABELS CMD_SAVE_LABELS CMD_ADD_LABEL CMD_DEL_LABEL CMD_SHOW_LABELS CMD_CLEAR_LABELS
+ %token CMD_RECORD CMD_MON_STOP CMD_PLAYBACK CMD_CHAR_DISPLAY CMD_SPRITE_DISPLAY
+ %token CMD_TEXT_DISPLAY CMD_SCREENCODE_DISPLAY CMD_ENTER_DATA CMD_ENTER_BIN_DATA CMD_KEYBUF
++%token KMX_TAP KMX_PRESS KMX_RELEASE KMX_POKE KMX_SHOW KMX_NAMES
++%token CMD_SCREENSCRAPE
+ %token CMD_BLOAD CMD_BSAVE CMD_SCREEN CMD_UNTIL CMD_CPU CMD_YYDEBUG
+ %token CMD_BACKTRACE CMD_SCREENSHOT CMD_PWD CMD_DIR CMD_MKDIR CMD_RMDIR
+ %token CMD_RESOURCE_GET CMD_RESOURCE_SET CMD_LOAD_RESOURCES CMD_SAVE_RESOURCES
+@@ -561,6 +565,20 @@ monitor_misc_rules: CMD_DISK rest_of_line end_cmd
+                     { mon_change_dir($2); }
+                   | CMD_KEYBUF rest_of_line end_cmd /* STRING */
+                     { mon_keyboard_feed($2); }
++                  | CMD_KEYMATRIX KMX_TAP opt_rest_of_line end_cmd
++                    { mon_keymatrix_tap($3); if ($3) lib_free($3); }
++                  | CMD_KEYMATRIX KMX_PRESS opt_rest_of_line end_cmd
++                    { mon_keymatrix_press($3); if ($3) lib_free($3); }
++                  | CMD_KEYMATRIX KMX_RELEASE opt_rest_of_line end_cmd
++                    { mon_keymatrix_release($3); if ($3) lib_free($3); }
++                  | CMD_KEYMATRIX KMX_POKE opt_rest_of_line end_cmd
++                    { mon_keymatrix_poke($3); if ($3) lib_free($3); }
++                  | CMD_KEYMATRIX KMX_SHOW end_cmd
++                    { revice_keymatrix_show(); }
++                  | CMD_KEYMATRIX KMX_NAMES end_cmd
++                    { mon_keymatrix_names(); }
++                  | CMD_SCREENSCRAPE opt_rest_of_line end_cmd
++                    { mon_screen_show($2); if ($2) lib_free($2); }
+                   | CMD_BACKTRACE end_cmd
+                     { mon_backtrace(); }
+                   | CMD_DIR opt_rest_of_line end_cmd
+diff --git a/src/monitor/monitor_binary.c b/src/monitor/monitor_binary.c
+index c207ec46..b2eb3ef4 100644
+--- a/src/monitor/monitor_binary.c
++++ b/src/monitor/monitor_binary.c
+@@ -34,6 +34,7 @@
+ #include <string.h>
+ 
+ #include "archdep_defs.h"
++#include "attach.h"
+ #include "cmdline.h"
+ #include "drive.h"
+ #include "interrupt.h"
+@@ -51,13 +52,20 @@
+ #include "screenshot.h"
+ #include "machine-video.h"
+ #include "palette.h"
++#include "vsync.h"
+ 
+ #include "mon_memmap.h"
+ #include "mon_breakpoint.h"
+ #include "mon_file.h"
+ #include "mon_input.h"
++#include "mon_keymatrix.h"
++#include "mon_screen.h"
++#include "mon_video.h"
+ #include "mon_register.h"
+ 
++#include "revice_driveattach.h"
++#include "revice_checkpoint.h"
++
+ #include "version.h"
+ 
+ #ifdef USE_SVN_REVISION
+@@ -107,6 +115,11 @@ enum t_binary_command {
+     e_MON_CMD_KEYBOARD_FEED = 0x72,
+     e_MON_CMD_EXECUTE_UNTIL_RETURN = 0x73,
+     e_MON_CMD_KEYMATRIX_SET = 0x74,
++    e_MON_CMD_KEYMATRIX_TAP = 0x75,
++    e_MON_CMD_KEYMATRIX_GET = 0x76,
++    e_MON_CMD_SCREEN_GET    = 0x77,
++    e_MON_CMD_DRIVE_ATTACH  = 0x78,
++    e_MON_CMD_VIDEO_RECORD  = 0x79,
+ 
+     e_MON_CMD_PING = 0x81,
+     e_MON_CMD_BANKS_AVAILABLE = 0x82,
+@@ -158,6 +171,11 @@ enum t_binary_response {
+     e_MON_RESPONSE_KEYBOARD_FEED = 0x72,
+     e_MON_RESPONSE_EXECUTE_UNTIL_RETURN = 0x73,
+     e_MON_RESPONSE_KEYMATRIX_SET = 0x74,
++    e_MON_RESPONSE_KEYMATRIX_TAP = 0x75,
++    e_MON_RESPONSE_KEYMATRIX_GET = 0x76,
++    e_MON_RESPONSE_SCREEN_GET    = 0x77,
++    e_MON_RESPONSE_DRIVE_ATTACH  = 0x78,
++    e_MON_RESPONSE_VIDEO_RECORD  = 0x79,
+ 
+     e_MON_RESPONSE_PING = 0x81,
+     e_MON_RESPONSE_BANKS_AVAILABLE = 0x82,
+@@ -572,6 +590,12 @@ static void monitor_binary_process_checkpoint_set(binary_command_t *command)
+     MEMSPACE memspace = e_comp_space;
+     unsigned char *body = command->body;
+     uint8_t requested_memspace = command->body[8];
++    /* asid-vice extension: optional silent flag at body[9]. When set,
++     * the checkpoint increments hit_count on hit but emits no
++     * CHECKPOINT_INFO event and runs no trace/disassemble work — the
++     * mode coverage harvesters need to avoid the per-hit event flood
++     * that otherwise wedges the binmon pipeline under warp playback. */
++    bool silent = false;
+ 
+     if (command->length < 8) {
+         monitor_binary_error(e_MON_ERR_CMD_INVALID_LENGTH, command->request_id);
+@@ -588,6 +612,8 @@ static void monitor_binary_process_checkpoint_set(binary_command_t *command)
+         }
+     }
+ 
++    silent = checkpoint_decode_silent(body, command->length) ? true : false;
++
+     brknum = mon_breakpoint_add_checkpoint(
+         (MON_ADDR)new_addr(memspace, little_endian_to_uint16(&body[0])),
+         (MON_ADDR)new_addr(memspace, little_endian_to_uint16(&body[2])),
+@@ -602,6 +628,7 @@ static void monitor_binary_process_checkpoint_set(binary_command_t *command)
+     }
+ 
+     checkpt = mon_breakpoint_find_checkpoint(brknum);
++    checkpt->silent = silent;
+ 
+     monitor_binary_response_checkpoint_info(command->request_id, checkpt, 0);
+ }
+@@ -818,6 +845,163 @@ static void monitor_binary_process_execute_until_return(binary_command_t *comman
+     monitor_binary_response(0, e_MON_RESPONSE_EXECUTE_UNTIL_RETURN, e_MON_ERR_OK, command->request_id, NULL);
+ }
+ 
++static void monitor_binary_process_keymatrix_batch(binary_command_t *command)
++{
++    if (mon_keymatrix_binmon_set(command->body, command->length) != 0) {
++        monitor_binary_error(e_MON_ERR_CMD_INVALID_LENGTH, command->request_id);
++        return;
++    }
++    monitor_binary_response(0, e_MON_RESPONSE_KEYMATRIX_SET, e_MON_ERR_OK,
++                            command->request_id, NULL);
++}
++
++static void monitor_binary_process_keymatrix_tap(binary_command_t *command)
++{
++    if (mon_keymatrix_binmon_tap(command->body, command->length) != 0) {
++        monitor_binary_error(e_MON_ERR_CMD_INVALID_LENGTH, command->request_id);
++        return;
++    }
++    monitor_binary_response(0, e_MON_RESPONSE_KEYMATRIX_TAP, e_MON_ERR_OK,
++                            command->request_id, NULL);
++}
++
++static void monitor_binary_process_keymatrix_get(binary_command_t *command)
++{
++    uint8_t buf[MON_KEYMATRIX_BINMON_GET_RESPONSE_SIZE];
++    uint32_t out_len = sizeof(buf);
++    if (mon_keymatrix_binmon_get(buf, &out_len) != 0) {
++        monitor_binary_error(e_MON_ERR_CMD_FAILURE, command->request_id);
++        return;
++    }
++    monitor_binary_response(out_len, e_MON_RESPONSE_KEYMATRIX_GET,
++                            e_MON_ERR_OK, command->request_id, buf);
++}
++
++static void monitor_binary_process_screen_get(binary_command_t *command)
++{
++    uint8_t buf[MON_SCREEN_BINMON_GET_RESPONSE_SIZE];
++    uint32_t out_len = sizeof(buf);
++    if (mon_screen_binmon_get(buf, &out_len) != 0) {
++        monitor_binary_error(e_MON_ERR_CMD_FAILURE, command->request_id);
++        return;
++    }
++    monitor_binary_response(out_len, e_MON_RESPONSE_SCREEN_GET,
++                            e_MON_ERR_OK, command->request_id, buf);
++}
++
++/*
++ * DRIVE_ATTACH (0x78)
++ *
++ * Attach a disk image at runtime, or detach one.
++ *
++ * Request body:
++ *     u8  unit        (8..11)
++ *     u8  drive       (0 or 1; second drive on dual-drive units)
++ *     u8  path_len    (0 = detach; 1..255 = attach)
++ *     u8  path[path_len]   ASCII path inside the emulator process's
++ *                          file system. NOT NUL-terminated.
++ *
++ * Response: empty body, e_MON_ERR_OK on success.
++ *
++ * Why this exists:
++ *
++ * The standard binmon RESOURCE_SET (0x52) handler in this build refuses
++ * a zero-length value, which makes a clean detach via that path
++ * impossible. Worse, file_system_attach_disk() is not bound to a
++ * VICE resource at all (it is wired up directly from the cmdline
++ * `-8 image.d64` arg), so even with a non-empty value RESOURCE_SET
++ * cannot reach it.
++ *
++ * For automation harnesses (CI tests, headless rendering pipelines,
++ * any script that drives the emulator from the outside) this is a
++ * real problem: the host-side .d64 file is only consistently flushed
++ * to disk when VICE detaches its image. Reattaching the same path flushes the BAM.
++ */
++static void monitor_binary_process_drive_attach(binary_command_t *command)
++{
++    da_request_t req;
++
++    switch (da_decode(command->body, command->length, &req)) {
++        case DA_OK:
++            break;
++        case DA_ERR_LENGTH:
++            monitor_binary_error(e_MON_ERR_CMD_INVALID_LENGTH, command->request_id);
++            return;
++        case DA_ERR_PARAM:
++        default:
++            monitor_binary_error(e_MON_ERR_INVALID_PARAMETER, command->request_id);
++            return;
++    }
++
++    if (req.detach) {
++        file_system_detach_disk(req.unit, req.drive);
++    } else if (file_system_attach_disk(req.unit, req.drive, req.path) < 0) {
++        monitor_binary_error(e_MON_ERR_CMD_FAILURE, command->request_id);
++        return;
++    }
++
++    monitor_binary_response(0, e_MON_RESPONSE_DRIVE_ATTACH,
++                            e_MON_ERR_OK, command->request_id, NULL);
++}
++
++/*
++ * VIDEO_RECORD (0x79)
++ *
++ * Start, stop, pause or resume recording of the emulated screen to a
++ * host-side file, in one of two modes: the in-tree ZMBV gfxoutput driver
++ * (lossless ZMBV inside an AVI container), or a rendered recording of every
++ * frame after the video chip's render filter (CRT emulation), scaled to a
++ * requested height and encoded to H.264 by the external ffmpeg binary.
++ *
++ * Request body (u8 action, then):
++ *     0 stop          -                   finalize whichever mode records
++ *     1 start ZMBV    u8 len, path[len]   path should end in .avi
++ *     2 start render  u16 LE height (>0), u8 len, path[len]
++ *     3 pause         -                   rendered frames not encoded
++ *     4 resume        -
++ * Paths are NOT NUL-terminated, 1..255 bytes, in the emulator's file system.
++ *
++ * Response: empty body, e_MON_ERR_OK on success; e_MON_ERR_CMD_INVALID_LENGTH
++ * for a malformed body or unknown action; e_MON_ERR_CMD_FAILURE when a start
++ * finds either mode already recording or the recorder refuses, or pause/resume
++ * has no rendered recording.
++ *
++ * Why this exists:
++ *
++ * The standard binmon protocol has no way to drive VICE's screenshot/movie
++ * recorder, and the text-monitor `screenshot` command in this headless build
++ * only exposes still-image formats. Automation harnesses that drive the
++ * emulator from the outside (CI tests, headless rendering pipelines) need a
++ * real, playable capture of gameplay rather than a stitched-together GIF.
++ *
++ * ZMBV recording is driven per emulated frame by screenshot_record() out of
++ * the machine vsync hook. screenshot_save_core() deliberately skips encoding
++ * while warp mode is active, so starting a ZMBV recording forces warp OFF and
++ * stopping it restores the prior warp state. A rendered recording leaves warp
++ * alone and encodes every frame, warped or not.
++ *
++ * The body parsing, mode and pause state, the already-recording guard and the
++ * warp save/restore policy live in the revice video core (libs/video); this
++ * wiring only maps the core's result to the binmon response/error. See
++ * mon_video.h.
++ */
++static void monitor_binary_process_video_record(binary_command_t *command)
++{
++    int rc = mon_video_binmon_record(command->body, command->length);
++
++    if (rc == VIDEO_ERR_LENGTH) {
++        monitor_binary_error(e_MON_ERR_CMD_INVALID_LENGTH, command->request_id);
++        return;
++    }
++    if (rc != VIDEO_OK) {
++        monitor_binary_error(e_MON_ERR_CMD_FAILURE, command->request_id);
++        return;
++    }
++
++    monitor_binary_response(0, e_MON_RESPONSE_VIDEO_RECORD,
++                            e_MON_ERR_OK, command->request_id, NULL);
++}
++
+ static void monitor_binary_process_autostart(binary_command_t *command)
+ {
+     unsigned char *body = command->body;
+@@ -1908,7 +2092,21 @@ static void monitor_binary_process_command(unsigned char * pbuffer)
+     } else if (command_type == e_MON_CMD_EXECUTE_UNTIL_RETURN) {
+         monitor_binary_process_execute_until_return(&command);
+     } else if (command_type == e_MON_CMD_KEYMATRIX_SET) {
+-        monitor_binary_process_keymatrix_set(&command);
++        if (command.length == 5) {
++            monitor_binary_process_keymatrix_set(&command);
++        } else {
++            monitor_binary_process_keymatrix_batch(&command);
++        }
++    } else if (command_type == e_MON_CMD_KEYMATRIX_TAP) {
++        monitor_binary_process_keymatrix_tap(&command);
++    } else if (command_type == e_MON_CMD_KEYMATRIX_GET) {
++        monitor_binary_process_keymatrix_get(&command);
++    } else if (command_type == e_MON_CMD_SCREEN_GET) {
++        monitor_binary_process_screen_get(&command);
++    } else if (command_type == e_MON_CMD_DRIVE_ATTACH) {
++        monitor_binary_process_drive_attach(&command);
++    } else if (command_type == e_MON_CMD_VIDEO_RECORD) {
++        monitor_binary_process_video_record(&command);
+ 
+     } else if (command_type == e_MON_CMD_PALETTE_GET) {
+         monitor_binary_process_palette_get(&command);

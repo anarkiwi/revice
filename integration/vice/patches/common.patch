@@ -1,0 +1,290 @@
+diff --git a/configure.ac b/configure.ac
+index 11f1863c..a718427c 100755
+--- a/configure.ac
++++ b/configure.ac
+@@ -2530,7 +2530,7 @@ if test x"$is_unix" = "xyes" -a x"$is_unix_macosx" = "xno"; then
+   dnl ALSA support checks
+   if test x"$with_alsa" != "xno"; then
+     AC_CHECK_HEADERS(alsa/asoundlib.h,[AC_CHECK_LIB(asound, snd_pcm_open,
+-                     [SOUND_DRIVERS="$SOUND_DRIVERS soundalsa.o";
++                     [SOUND_DRIVERS="$SOUND_DRIVERS soundalsa.o soundasid.o asid_core.o";
+                       SOUND_LIBS="$SOUND_LIBS -lasound";
+                       USE_ALSA_SUPPORT="yes";
+                       AC_DEFINE(USE_ALSA,,[Enable alsa support.])],,$SOUND_LIBS)])
+diff --git a/src/arch/shared/sounddrv/Makefile.am b/src/arch/shared/sounddrv/Makefile.am
+index f2ef8559..a3603d1a 100644
+--- a/src/arch/shared/sounddrv/Makefile.am
++++ b/src/arch/shared/sounddrv/Makefile.am
+@@ -19,6 +19,8 @@ noinst_LIBRARIES = libsounddrv.a
+ # These sources are linked only under certain circumstances.
+ EXTRA_libsounddrv_a_SOURCES = \
+ 	soundalsa.c \
++	$(top_srcdir)/src/revice/libs/asid/vice/soundasid.c \
++	$(top_srcdir)/src/revice/libs/asid/src/asid_core.c \
+ 	soundbeos.cc \
+ 	soundbsp.cc \
+ 	soundcoreaudio.c \
+@@ -60,3 +62,7 @@ libsounddrv_a_LIBADD = @SOUND_DRIVERS@
+ 
+ EXTRA_DIST = \
+ 	lamelib.h
++
++# >>> revice wiring (managed by apply-wiring.sh) >>>
++AM_CPPFLAGS += -I$(top_srcdir)/src/revice/libs/asid/include
++# <<< revice wiring <<<
+diff --git a/src/arch/shared/sounddrv/sounddump.c b/src/arch/shared/sounddrv/sounddump.c
+index 8ddc0b9b..4f67056c 100644
+--- a/src/arch/shared/sounddrv/sounddump.c
++++ b/src/arch/shared/sounddrv/sounddump.c
+@@ -54,7 +54,6 @@ static int dump_init(const char *param, int *speed, int *fragsize, int *fragnr,
+ 
+ static int dump_write(int16_t *pbuf, size_t nr)
+ {
+-    /*DBG(("dump_write"));*/
+     return 0;
+ }
+ 
+@@ -64,6 +63,11 @@ static int dump_dump(uint16_t addr, uint8_t byte, CLOCK clks)
+     return (fprintf(dump_fd, "%d %d %d\n", (int)clks, addr, byte) < 0);
+ }
+ 
++static int dump_dump2(CLOCK clks, CLOCK irq_clks, CLOCK nmi_clks, uint8_t chipno, uint16_t addr, uint8_t byte)
++{
++   return (fprintf(dump_fd, "%d %d %d %d %d %d\n", (int)clks, (int)irq_clks, (int)nmi_clks, chipno, addr, byte) < 0);
++}
++
+ #if 0
+ /* FIXME: it is unclear why this function does this. no other sound output
+           driver implements "flush" for that matter
+@@ -99,7 +103,8 @@ static const sound_device_t dump_device =
+     NULL,
+     0,
+     1,
+-    false
++    false,
++    dump_dump2
+ };
+ 
+ int sound_init_dump_device(void)
+diff --git a/src/c64/Makefile.am b/src/c64/Makefile.am
+index bac5916c..624d59cd 100644
+--- a/src/c64/Makefile.am
++++ b/src/c64/Makefile.am
+@@ -297,3 +297,16 @@ libc64cart:
+ libc64cartsystem:
+ libc64commoncart:
+ 	(cd cart; $(MAKE))
++
++# >>> revice wiring (managed by apply-wiring.sh) >>>
++AM_CPPFLAGS += -I$(top_srcdir)/src/revice/libs/screen/include -I$(top_srcdir)/src/revice/libs/screen/vice
++AM_CPPFLAGS += -I$(top_srcdir)/src/revice/libs/keymatrix/vice
++libc64sc_a_SOURCES += $(top_srcdir)/src/revice/libs/screen/vice/c64screen.c
++# <<< revice wiring <<<
++
++# >>> revice wiring: bustrace (managed by apply-wiring.sh) >>>
++AM_CPPFLAGS += -I$(top_srcdir)/src/revice/libs/bustrace/include -I$(top_srcdir)/src/revice/libs/bustrace/vice
++libvsid_a_SOURCES += \
++	$(top_srcdir)/src/revice/libs/bustrace/src/bustrace_core.c \
++	$(top_srcdir)/src/revice/libs/bustrace/vice/soundbustrace.c
++# <<< revice wiring: bustrace <<<
+diff --git a/src/c64/c64.c b/src/c64/c64.c
+index d1d58768..4800b5ec 100644
+--- a/src/c64/c64.c
++++ b/src/c64/c64.c
+@@ -1169,6 +1169,14 @@ int machine_specific_init(void)
+ 
+     machine_drive_stub();
+ 
++    /* Register the C64 screen-state provider with the monitor. Lets
++       the binmon SCREEN_GET / text-monitor `screen` commands return
++       VIC-II state, screen RAM, color RAM, and the active charset. */
++    {
++        extern void c64screen_init(void);
++        c64screen_init();
++    }
++
+     DBG(("machine_specific_init (done)"));
+ 
+     return 0;
+diff --git a/src/c64/c64cia1.c b/src/c64/c64cia1.c
+index 70f22490..dc5bc2aa 100644
+--- a/src/c64/c64cia1.c
++++ b/src/c64/c64cia1.c
+@@ -47,6 +47,7 @@
+ #include "log.h"
+ #include "machine.h"
+ #include "maincpu.h"
++#include "mon_keymatrix.h"
+ #include "types.h"
+ #include "userport.h"
+ #include "vicii.h"
+@@ -338,6 +339,12 @@ static uint8_t read_ciapa(cia_context_t *cia_context)
+ 
+     DBGA((" out:%02x\n", byte));
+ 
++    /* Notify the monitor's keymatrix injector of this PA read so it can
++       count CIA1 reads that sampled an injected bit. The hook short-
++       circuits when no injection is active. The mask passed is the same
++       PB-driven row mask the function uses above (active rows = bit 0). */
++    mon_keymatrix_cia1_pa_read(cia_context->old_pb & read_joyport_dig(JOYPORT_1));
++
+     return byte;
+ }
+ 
+@@ -430,6 +437,10 @@ static uint8_t read_ciapb(cia_context_t *cia_context)
+ 
+     DBGB((" out:%02x\n", byte));
+ 
++    /* Notify the monitor's keymatrix injector of this PB read. The mask
++       is the PA-driven column mask (active cols = bit 0). */
++    mon_keymatrix_cia1_pb_read(cia_context->old_pa & read_joyport_dig(JOYPORT_2));
++
+     return byte;
+ }
+ 
+diff --git a/src/c64/vsid.c b/src/c64/vsid.c
+index c5b2ff3c..fb7a7c34 100644
+--- a/src/c64/vsid.c
++++ b/src/c64/vsid.c
+@@ -71,6 +71,8 @@
+ #include "vsid-debugcart.h"
+ #include "vsync.h"
+ 
++#include "soundbustrace.h"
++
+ 
+ machine_context_t machine_context;
+ 
+@@ -127,6 +129,10 @@ int machine_resources_init(void)
+         init_resource_fail("debug cart");
+         return -1;
+     }
++    if (bustrace_resources_init() < 0) {
++        init_resource_fail("bustrace");
++        return -1;
++    }
+ #ifdef DEBUG
+     if (debug_resources_init() < 0) {
+         init_resource_fail("debug");
+@@ -167,6 +173,10 @@ int machine_cmdline_options_init(void)
+         init_cmdline_options_fail("debug cart");
+         return -1;
+     }
++    if (bustrace_cmdline_options_init() < 0) {
++        init_cmdline_options_fail("bustrace");
++        return -1;
++    }
+     return 0;
+ }
+ 
+@@ -290,6 +300,8 @@ void machine_specific_shutdown(void)
+     ciacore_shutdown(machine_context.cia1);
+     ciacore_shutdown(machine_context.cia2);
+ 
++    bustrace_shutdown();
++
+     /* close the video chip(s) */
+     vicii_shutdown();
+ 
+diff --git a/src/monitor/Makefile.am b/src/monitor/Makefile.am
+index f8f53164..968617b2 100644
+--- a/src/monitor/Makefile.am
++++ b/src/monitor/Makefile.am
+@@ -78,3 +78,20 @@ libmonitor_a_SOURCES = \
+ BUILT_SOURCES = mon_parse.c mon_parse.h mon_lex.c
+ 
+ mon_parse.h:	mon_parse.c
++
++# >>> revice wiring (managed by apply-wiring.sh) >>>
++AM_CPPFLAGS += \
++	-I$(top_srcdir)/src/revice/libs/keymatrix/include   -I$(top_srcdir)/src/revice/libs/keymatrix/vice \
++	-I$(top_srcdir)/src/revice/libs/screen/include      -I$(top_srcdir)/src/revice/libs/screen/vice \
++	-I$(top_srcdir)/src/revice/libs/driveattach/include -I$(top_srcdir)/src/revice/libs/checkpoint/include \
++	-I$(top_srcdir)/src/revice/libs/video/include       -I$(top_srcdir)/src/revice/libs/video/vice
++libmonitor_a_SOURCES += \
++	$(top_srcdir)/src/revice/libs/keymatrix/src/keymatrix_core.c \
++	$(top_srcdir)/src/revice/libs/keymatrix/vice/mon_keymatrix.c \
++	$(top_srcdir)/src/revice/libs/screen/src/screen_core.c \
++	$(top_srcdir)/src/revice/libs/screen/vice/mon_screen.c \
++	$(top_srcdir)/src/revice/libs/driveattach/src/driveattach_core.c \
++	$(top_srcdir)/src/revice/libs/checkpoint/src/checkpoint_core.c \
++	$(top_srcdir)/src/revice/libs/video/src/video_core.c \
++	$(top_srcdir)/src/revice/libs/video/vice/mon_video.c
++# <<< revice wiring <<<
+diff --git a/src/monitor/mon_breakpoint.h b/src/monitor/mon_breakpoint.h
+index d6ea9d69..a5305c82 100644
+--- a/src/monitor/mon_breakpoint.h
++++ b/src/monitor/mon_breakpoint.h
+@@ -49,6 +49,14 @@ struct mon_checkpoint_s {
+     bool check_store;
+     bool check_exec;
+     bool temporary;
++    /* asid-vice extension: when true, the on-hit handler increments
++     * hit_count but skips the per-hit binmon event, trace print, and
++     * disassembly. Cheap polled-coverage mode for stop_when_hit=false
++     * watchpoints over large ranges (~45K cps in defmon-src) — avoids
++     * the ~10^7 events/s flood that otherwise wedges the binmon
++     * pipeline under warp playback. Default false; only set via the
++     * extended CHECKPOINT_SET body byte 9. */
++    bool silent;
+ };
+ typedef struct mon_checkpoint_s mon_checkpoint_t;
+ 
+diff --git a/src/sound.c b/src/sound.c
+index 2c4a99a5..8748aced 100644
+--- a/src/sound.c
++++ b/src/sound.c
+@@ -46,6 +46,7 @@
+ #include "fixpoint.h"
+ #include "lib.h"
+ #include "log.h"
++#include "interrupt.h"
+ #include "machine.h"
+ #include "maincpu.h"
+ #include "mainlock.h"
+@@ -95,6 +96,7 @@ static const sound_register_devices_t sound_register_devices[] = {
+ #endif
+ #ifdef USE_ALSA
+     { "alsa", "ALSA sound output", sound_init_alsa_device, SOUND_PLAYBACK_DEVICE },
++    { "asid", "ASID sound output", sound_init_asid_device, SOUND_PLAYBACK_DEVICE },
+ #endif
+ #ifdef USE_COREAUDIO
+     { "coreaudio", "Mac OS X Audio output", sound_init_coreaudio_device, SOUND_PLAYBACK_DEVICE },
+@@ -1782,12 +1784,14 @@ void sound_store(uint16_t addr, uint8_t val, int chipno)
+ 
+     /* now check if we have a "dump" method (which dumps the details of the
+        write access to a file), and if so, call it */
+-    if (!snddata.playdev->dump) {
++    if (snddata.playdev->dump2) {
++        i = snddata.playdev->dump2(maincpu_clk - snddata.wclk, maincpu_clk - maincpu_int_status->irq_clk, maincpu_clk - maincpu_int_status->nmi_clk, chipno, addr, val);
++    } else if (snddata.playdev->dump) {
++        i = snddata.playdev->dump(addr, val, maincpu_clk - snddata.wclk);
++    } else {
+         return;
+     }
+ 
+-    i = snddata.playdev->dump(addr, val, maincpu_clk - snddata.wclk);
+-
+     snddata.wclk = maincpu_clk;
+ 
+     if (i) {
+diff --git a/src/sound.h b/src/sound.h
+index 2872d247..c5784671 100644
+--- a/src/sound.h
++++ b/src/sound.h
+@@ -206,6 +206,7 @@ typedef struct sound_device_s {
+     int max_channels;
+     /* Can this device be relied on as the emulator timing source */
+     bool is_timing_source;
++    int (*dump2)(CLOCK clks, CLOCK irq_clks, CLOCK nmi_clks, uint8_t chipno, uint16_t addr, uint8_t byte);
+ } sound_device_t;
+ 
+ typedef struct sound_register_devices_s {
+@@ -267,6 +268,7 @@ int sound_cmdline_options_init(void);
+ 
+ /* device initialization prototypes */
+ int sound_init_alsa_device(void);
++int sound_init_asid_device(void);
+ int sound_init_dummy_device(void);
+ int sound_init_dump_device(void);
+ int sound_init_fs_device(void);

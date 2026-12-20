@@ -67,10 +67,8 @@ src/revice/integration/vice/apply-wiring.sh
 
 `.github/workflows/ci.yml` runs two jobs:
 - **unit** — builds and runs the core unit tests (fast, no VICE).
-- **integration-build** — checks out the asid-vice fork, wires revice in, and
-  builds the affected VICE libraries (`libmonitor`, `libc64sc`, `libsounddrv`),
-  asserting the revice objects archived in; then best-effort builds headless
-  `x64sc` and runs the binmon smoke test.
+- **integration-build** applies the patches to pinned upstream VICE revisions,
+  checks replay and conflicts, and verifies the headless adapter archives in Docker.
 
 ## Feature reference
 

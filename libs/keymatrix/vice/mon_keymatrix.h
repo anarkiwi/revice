@@ -22,7 +22,7 @@ void mon_keymatrix_tap(const char *args);
 void mon_keymatrix_press(const char *args);
 void mon_keymatrix_release(const char *args);
 void mon_keymatrix_poke(const char *args);
-void mon_keymatrix_show(void);
+void revice_keymatrix_show(void);
 void mon_keymatrix_names(void);
 
 /* CIA1 observation hooks. Called from src/c64/c64cia1.c read_ciapa /

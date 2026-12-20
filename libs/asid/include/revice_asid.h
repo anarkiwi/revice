@@ -31,55 +31,53 @@ extern "C" {
 #endif
 
 /* SysEx framing. */
-#define ASID_SYSEX_START   0xf0
-#define ASID_SYSEX_MAN_ID  0x2d
-#define ASID_SYSEX_STOP    0xf7
+#define ASID_SYSEX_START 0xf0
+#define ASID_SYSEX_MAN_ID 0x2d
+#define ASID_SYSEX_STOP 0xf7
 
 /* ASID command bytes. */
-#define ASID_CMD_START        0x4c
-#define ASID_CMD_STOP         0x4d
-#define ASID_CMD_UPDATE       0x4e   /* chip 0 standard update   */
-#define ASID_CMD_UPDATE2      0x50   /* chip 1 standard update   */
-#define ASID_CMD_UPDATE_REG   0x6c   /* chip 0 per-register form */
-#define ASID_CMD_UPDATE2_REG  0x6d   /* chip 1 per-register form */
+#define ASID_CMD_START 0x4c
+#define ASID_CMD_STOP 0x4d
+#define ASID_CMD_UPDATE 0x4e      /* chip 0 standard update   */
+#define ASID_CMD_UPDATE2 0x50     /* chip 1 standard update   */
+#define ASID_CMD_UPDATE_REG 0x6c  /* chip 0 per-register form */
+#define ASID_CMD_UPDATE2_REG 0x6d /* chip 1 per-register form */
 
-#define ASID_CHIPS           2       /* dual-SID (2SID) support  */
-#define ASID_NUM_REGS        25      /* SID registers carried in a frame */
-#define ASID_MAX_SID_REG     24      /* highest addressable SID register */
-#define ASID_BUFFER_SIZE     256     /* per-chip working buffer size */
+#define ASID_CHIPS 2         /* dual-SID (2SID) support  */
+#define ASID_NUM_REGS 25     /* SID registers carried in a frame */
+#define ASID_MAX_SID_REG 24  /* highest addressable SID register */
+#define ASID_BUFFER_SIZE 256 /* per-chip working buffer size */
 
 /* Timing helpers (used by the realtime flush scheduler in the adapter). */
-#define ASID_CYCLE_PAD            20000u
-#define ASID_IRQ_FLUSH_THRESHOLD  256u
+#define ASID_CYCLE_PAD 20000u
+#define ASID_IRQ_FLUSH_THRESHOLD 256u
 /* PAL C64 CPU clock (17.734475 MHz / 18), used as a fallback only. */
-#define ASID_PAL_CYCLES_PER_SEC   985248u
+#define ASID_PAL_CYCLES_PER_SEC 985248u
 
 /* Pre-built fixed SysEx messages (start/stop the ASID session). */
 extern const uint8_t asid_core_start_msg[4];
 extern const uint8_t asid_core_stop_msg[4];
 
-/* Per-chip codec state. The two working buffers are seeded once in
-   asid_core_init() with the SysEx prefix + the chip's update opcode and are
-   only ever rewritten from byte 3 onward. */
+/* Per-chip buffers retain the SysEx prefix and update opcode. */
 typedef struct {
-    uint8_t update_buffer[ASID_BUFFER_SIZE];     /* standard update form */
-    uint8_t update_reg_buffer[ASID_BUFFER_SIZE]; /* per-register form    */
-    uint8_t sid_register[ASID_NUM_REGS];
-    uint8_t sid_modified[ASID_NUM_REGS];         /* 0/1 dirty flags      */
-    uint8_t sid_modified_flag;                   /* any reg dirty?       */
+  uint8_t update_buffer[ASID_BUFFER_SIZE];     /* standard update form */
+  uint8_t update_reg_buffer[ASID_BUFFER_SIZE]; /* per-register form    */
+  uint8_t sid_register[ASID_NUM_REGS];
+  uint8_t sid_modified[ASID_NUM_REGS]; /* 0/1 dirty flags      */
+  uint8_t dirty_count;
 } asid_chip_t;
 
 typedef struct {
-    asid_chip_t chip[ASID_CHIPS];
-    int         use_update_reg;   /* prefer the shorter per-register form */
-    uint32_t    bytes_saved;      /* cumulative bytes saved by short form */
+  asid_chip_t chip[ASID_CHIPS];
+  int use_update_reg;   /* prefer the shorter per-register form */
+  uint32_t bytes_saved; /* cumulative bytes saved by short form */
 } asid_core_t;
 
 /* Emit callback: a complete SysEx message ready for the MIDI transport.
    `chip` identifies the SID, `nsec` is the relative schedule time the caller
    passed to the flush (0 for the synchronous control-register flush). */
-typedef void (*asid_emit_fn)(void *ctx, uint8_t chip,
-                             const uint8_t *msg, size_t len, uint64_t nsec);
+typedef void (*asid_emit_fn)(void *ctx, uint8_t chip, const uint8_t *msg,
+                             size_t len, uint64_t nsec);
 
 /* Reset codec state and seed both working buffers for every chip. */
 void asid_core_init(asid_core_t *core, int use_update_reg);
