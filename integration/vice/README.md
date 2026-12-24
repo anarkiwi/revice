@@ -19,7 +19,7 @@ generated monitor sources for regeneration with flex and byacc.
 - common.patch wires Automake, ALSA, the extended dump callback, C64 screen
   and CIA hooks, VSID resources and silent checkpoint declarations.
 - 3.10/monitor.patch targets upstream 3.10.0 and includes both logging fixes.
-- mon-input/monitor.patch targets r45923, detected by src/monitor/mon_input.h.
+- mon-input/monitor.patch targets VICE 3.11, detected by src/monitor/mon_input.h.
   It retains upstream logging, checkpoint memory space switching and the
   dedicated VSID opcode fetch path. The monitor accepts both numeric and
   symbolic keymatrix commands. Send exactly five bytes for native 0x74

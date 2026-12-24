@@ -38,7 +38,7 @@ jobs:
       matrix:
         revision:
           - 4d283a2e7dd59b7e378524878e81ecc7826b700c # 3.10.0
-          - d42af9f885458934499c3c81957e5265e7d4d7bb # r45923
+          - 1795d399fb1aab72633e32e611c9069b291bc902 # 3.11 (r46552)
     steps:
       - uses: actions/checkout@v7
         with:
