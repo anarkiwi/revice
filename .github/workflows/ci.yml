@@ -61,3 +61,13 @@ jobs:
       - name: Build headless VICE and verify adapter archives
         working-directory: vice
         run: docker build -f src/revice/integration/vice/Dockerfile .
+
+  ci:
+    if: always()
+    needs: [unit, integration-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
