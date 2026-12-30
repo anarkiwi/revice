@@ -64,10 +64,13 @@ ssh pocketchip sudo -n bash -s -- 60000000 /usr/bin/pocketchip-x64 -pal \
 ### Optional drive dispatch and SDL2 profiling patches
 
 Apply [drive-cycle.patch](patches/mon-input/drive-cycle.patch) to the
-3.11 source before compiling. The normal wiring script skips both trials.
+3.11 source before compiling. For simple 1541 images, also apply
+[rotation.patch](patches/mon-input/rotation.patch). The normal wiring
+script skips the PocketCHIP trials.
 
 ```sh
 patch -F0 -p1 < src/revice/integration/vice/patches/mon-input/drive-cycle.patch
+patch -F0 -p1 < src/revice/integration/vice/patches/mon-input/rotation.patch
 ```
 
 The main CPU checks `drive_cycle_hook` inline after each instruction. Cache the
