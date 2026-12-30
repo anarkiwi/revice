@@ -8,10 +8,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 FROM deps AS check
 WORKDIR /vice
 COPY . .
-RUN if test -f src/monitor/mon_input.h; then sh src/revice/integration/vice/test-texture.sh; fi
+RUN if test -f src/monitor/mon_input.h; then \
+    sh src/revice/integration/vice/test-texture.sh && sh src/revice/integration/vice/test-pocketchip.sh; fi
 RUN ./autogen.sh && ./configure --disable-arch --enable-headlessui --with-alsa \
     --disable-html-docs --disable-realdevice --disable-rs232 \
     && export MAKEFLAGS="-j$(nproc)" \
+    && make -C src/drive drive.o drive-resources.o drive-snapshot.o \
     && make -C src/monitor \
     && make -C src/c64 psiddrv.h \
     && make -C src/c64 libc64sc.a libvsid.a \

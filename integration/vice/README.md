@@ -59,37 +59,75 @@ ssh pocketchip sudo -n bash -s -- 60000000 /usr/bin/pocketchip-x64 -pal \
     < tools/vice-bench.sh
 ```
 
-One 60-million-cycle PAL run on PocketCHIP with the stock 3.11-2 launcher
-took 62.62 seconds (97.25% overall). The eleven 250-frame samples reported
-171–187 skipped late updates each. Count successful presents separately
-before inferring displayed FPS from emulation speed.
+### Optional drive dispatch and SDL2 profiling patches
 
-### Proposed SDL2 upload changes
+Apply [drive-cycle.patch](patches/mon-input/drive-cycle.patch) to the
+3.11 source before compiling. The normal wiring script skips both trials.
 
-In [video_canvas_refresh](https://github.com/VICE-Team/svn-mirror/blob/1795d399fb1aab72633e32e611c9069b291bc902/vice/src/arch/sdl/video_sdl2.c#L841-L940),
-VICE converts pixels into a surface and uploads the entire surface to a
-streaming texture. First record the SDL2 driver, the fraction of full
-refreshes and time spent converting, uploading and presenting. Aggregate
-per reporting interval to limit logging overhead.
+```sh
+patch -F0 -p1 < src/revice/integration/vice/patches/mon-input/drive-cycle.patch
+```
 
-* For full progressive x64 frames with unfiltered 1×1 output, test rendering
-  directly into a locked streaming texture using the returned pitch. Lock
-  only when the renderer writes every pixel. Recreate textures before locking.
-  Preserve the surface path on lock failure. After bypassing the surface,
-  rebuild it from the complete source before any partial refresh.
-* If partial updates dominate, keep the surface authoritative and upload
-  the dirty rectangle with its pixel offset and original pitch. VICE swaps
-  textures after each present, so include the previous refresh's damage
-  when updating the older texture. Initialize both textures with full uploads
-  and invalidate both after recreation or upload errors. Keep interlaced
-  output on the existing path.
+The main CPU calls `drive_cycle_hook` after each instruction. Cache the
+number of enabled no-idle drives and the unit for the single-drive case.
+The next instruction rebuilds the selection after context creation, drive
+enable or disable, idle mode changes or snapshot restoration. Keep the
+synchronized multi-drive path and the order of CPU execution and disk
+rotation. When rebasing, check all writes to `enable` and `idling_method`,
+including snapshot reads through pointers.
 
-Test each change independently against the same package build. Compare
-pixel readbacks after disjoint updates, resize, menu transitions and a
-full-to-partial refresh. Alternate baseline and candidate in ABBA order
-with identical launcher flags, CPU governor and desktop. Compare paired
-PAL speeds and late updates on BASIC and a scrolling workload. Check audio
-underruns and CPU time per emulated second, especially at the speed cap.
+The 3.11 integration build compares the patched hook with the original for
+all 4,096 combinations of four units, two enable states and four idle modes.
+It checks the execution and rotation call sequence immediately after a
+resource change and again with the cache populated.
+
+For measurements, add [sdl-profile.patch](patches/mon-input/sdl-profile.patch)
+to **both** builds and use the same
+[PocketCHIP recipe](https://github.com/anarkiwi/x-chip-deb-repo/tree/16df77c/packaging/vice)
+including its timing patch. Rebuild the SDL and drive archives before
+relinking x64. Set `POCKETCHIP_VICE_STATS=1` or use the benchmark above.
+Every 100 calls to `SDL_RenderPresent`, the profiler reports elapsed time,
+full and partial refresh counts and mean wall times in microseconds for
+conversion, upload, drawing and presentation. SDL can defer work to present.
+These counts measure submissions, not physical screen refreshes.
+
+### PocketCHIP comparison
+
+Use the installed launcher's arguments and keep drive 8 in its default
+no-idle mode. Run baseline, candidate, candidate, baseline for each
+workload, 30 million PAL cycles per run. For scrolling, pass this additional
+argument directly to the launcher on the board.
+
+```sh
+-keybuf '10 print 123456789:goto 10\nrun\n'
+```
+
+Discard the first 100-present window in each run. Divide the number of
+remaining presents by their total elapsed time. Use the benchmark's
+whole-run timer separately for PAL speed.
+
+One PocketCHIP with the schedutil governor, SDL2 OpenGL and Mali-400
+produced the following results. Each cell gives both runs in execution order
+for that build. The uninstrumented rebuild matched the installed x64 SHA-256.
+
+| Workload | Build | Presents/s | Overall PAL speed |
+|---|---|---:|---:|
+| BASIC prompt | Baseline | 14.59, 14.16 | 98.99%, 93.26% |
+| BASIC prompt | Cached | 24.72, 24.02 | 99.47%, 99.51% |
+| Scrolling | Baseline | 20.49, 19.83 | 99.38%, 96.66% |
+| Scrolling | Cached | 26.65, 27.94 | 97.13%, 97.97% |
+
+Mean submissions rose 70% at the prompt and 35% while scrolling. PAL
+speed varied, particularly during stalls. All 5,000 profiled submissions
+were full frames. In the baseline, conversion averaged about 1 ms, upload
+1.2–1.4 ms and presentation 4.1–4.3 ms per submission after warmup.
+A separate CPU-clock sample identified drive dispatch as a hot path.
+
+Both builds loaded and listed the directory of a freshly formatted D64
+on drive 8. Their exit screenshots at 12 million cycles were byte-identical.
+Overall PAL speed was 80.18% and 81.41% respectively in this single pair.
+Evaluate fast loaders, multi-drive operation and audio continuity before
+adopting this in a package.
 
 ## Optional GTK3 OpenGL experiment (VICE 3.11 r46552)
 

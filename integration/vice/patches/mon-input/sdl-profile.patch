@@ -1,0 +1,61 @@
+--- a/src/arch/sdl/video_sdl2.c
++++ b/src/arch/sdl/video_sdl2.c
+@@ -808,4 +808,8 @@
+                           unsigned int w, unsigned int h)
+ {
++    static int profile = -1;
++    static unsigned frames, full;
++    static Uint64 start, convert, upload, draw, present;
++    Uint64 t0, t1, t2, t3;
+     SDL_Texture *texture_swap;
+     uint8_t *backup;
+@@ -848,4 +852,8 @@
+     }
+
++    if (profile < 0) {
++        profile = SDL_getenv("POCKETCHIP_VICE_STATS") != NULL;
++    }
++    t0 = profile ? SDL_GetPerformanceCounter() : 0;
+     if (machine_class == VICE_MACHINE_VSID) {
+         canvas->draw_buffer_vsid->draw_buffer_width = canvas->draw_buffer->draw_buffer_width;
+@@ -867,4 +875,5 @@
+     }
+
++    t1 = profile ? SDL_GetPerformanceCounter() : 0;
+     if (recreate_textures) {
+         recreate_all_textures();
+@@ -878,4 +887,5 @@
+     SDL_UpdateTexture(canvas->texture, NULL, canvas->screen->pixels, canvas->screen->pitch);
+
++    t2 = profile ? SDL_GetPerformanceCounter() : 0;
+     /* Render. */
+     SDL_RenderClear(canvas->container->renderer);
+@@ -931,5 +941,28 @@
+     }
+
++    t3 = profile ? SDL_GetPerformanceCounter() : 0;
+     SDL_RenderPresent(canvas->container->renderer);
++    if (profile) {
++        Uint64 end = SDL_GetPerformanceCounter();
++        if (!start) {
++            start = t0;
++        }
++        convert += t1 - t0;
++        upload += t2 - t1;
++        draw += t3 - t2;
++        present += end - t3;
++        full += !xi && !yi && w == (unsigned)canvas->screen->w && h == (unsigned)canvas->screen->h;
++        if (++frames == 100) {
++            double us = 1e6 / SDL_GetPerformanceFrequency();
++            double mean = us / frames;
++            fprintf(stderr, "VICE stats: %u presents full=%u partial=%u elapsed_us=%.0f "
++                    "mean_convert_us=%.1f mean_upload_us=%.1f mean_draw_us=%.1f mean_present_us=%.1f\n",
++                    frames, full, frames - full, (end - start) * us,
++                    convert * mean, upload * mean, draw * mean, present * mean);
++            frames = full = 0;
++            convert = upload = draw = present = 0;
++            start = end;
++        }
++    }
+
+     /* Swap the textures references so we can easily re-render this frame under the next frame. */
