@@ -1,0 +1,131 @@
+--- a/src/drive/drive.c
++++ b/src/drive/drive.c
+@@ -559,6 +559,7 @@
+     /* This must come first, because this might be called before the true
+        drive initialization.  */
+     drv->enable = 0;
++    drive_cycle_invalidate();
+
+     DBG(("drive_disable unit: %u", 8 + drv->mynumber));
+     resources_get_int_sprintf("Drive%uTrueEmulation", &drive_true_emulation, 8 + drv->mynumber);
+@@ -1141,24 +1142,49 @@
+ }
+
+
+-/* This is called after every main CPU instruction
++/* Negative until the next instruction after a drive configuration change. */
++static int cycle_count = -1;
++static diskunit_context_t *cycle_unit;
+
+-   Updates the drives in each iteration of the main loop,
+-   _if_ the "no idle" mode is active.
+-*/
+-void drive_cycle_hook(void)
++void drive_cycle_invalidate(void)
++{
++    cycle_count = -1;
++}
++
++static void drive_cycle_rebuild(void)
+ {
+-    unsigned int dnr, noidle = 0;
++    unsigned int dnr;
++
++    cycle_count = 0;
+     for (dnr = 0; dnr < NUM_DISK_UNITS; dnr++) {
+         diskunit_context_t *unit = diskunit_context[dnr];
+
+         if (unit->enable && unit->idling_method == DRIVE_IDLE_NO_IDLE) {
+-            noidle++;
++            cycle_unit = unit;
++            cycle_count++;
+         }
+     }
+-    if (noidle > 1) {
+-        drive_cpu_execute_in_step(maincpu_clk);
++}
++
++void drive_cycle_hook(void)
++{
++    unsigned int dnr;
++
++    if (cycle_count < 0) {
++        drive_cycle_rebuild();
++    }
++    if (cycle_count == 0) {
++        return;
++    }
++    if (cycle_count == 1) {
++        diskunit_context_t *unit = cycle_unit;
++        drive_t *drive = unit->drives[0];
++
++        drive_cpu_execute_one(unit, maincpu_clk);
++        rotation_rotate_disk(drive);
++        return;
+     }
++    drive_cpu_execute_in_step(maincpu_clk);
+     for (dnr = 0; dnr < NUM_DISK_UNITS; dnr++) {
+         diskunit_context_t *unit = diskunit_context[dnr];
+         drive_t *drive = unit->drives[0];
+@@ -1240,6 +1266,7 @@
+ {
+     unsigned int unr;
+
++    drive_cycle_invalidate();
+     for (unr = 0; unr < NUM_DISK_UNITS; unr++) {
+         diskunit_context[unr] = lib_calloc(1, sizeof(diskunit_context_t));
+         drive_setup_context_for_unit(diskunit_context[unr], unr);
+--- a/src/drive/drive.h
++++ b/src/drive/drive.h
+@@ -416,6 +416,7 @@
+ void drive_cpu_set_overflow(struct diskunit_context_s *drv);
+ void drive_vsync_hook(void);
+ void drive_cycle_hook(void);
++void drive_cycle_invalidate(void);
+ void drive_catch_up_hook(CLOCK clk_value);
+ void drive_catch_up_one_hook(struct diskunit_context_s *unit, CLOCK clk_value);
+ int drive_get_disk_drive_type(int dnr);
+--- a/src/drive/drive-resources.c
++++ b/src/drive/drive-resources.c
+@@ -84,6 +84,7 @@
+             vdrive_flush(dnr + 8);
+             if (unit->type != DRIVE_TYPE_NONE) {
+                 unit->enable = 1;
++                drive_cycle_invalidate();
+                 /* reset drive CPU */
+                 if (unit->type == DRIVE_TYPE_2000 ||
+                     unit->type == DRIVE_TYPE_4000 ||
+@@ -236,6 +237,7 @@
+             }
+             if (drive->true_emulation) {
+                 unit->enable = 1;
++                drive_cycle_invalidate();
+                 drive_enable(diskunit_context[dnr]);
+                 /* 1551 drive does not use the IEC bus */
+                 machine_bus_status_drivetype_set(dnr + 8, drive_check_bus(type,
+@@ -307,6 +309,7 @@
+     }
+
+     unit->idling_method = val;
++    drive_cycle_invalidate();
+
+     if (!drive_rom_loaded) {
+         return 0;
+--- a/src/drive/drive-snapshot.c
++++ b/src/drive/drive-snapshot.c
+@@ -431,6 +431,7 @@
+                 return -1;
+             }
+
++            drive_cycle_invalidate();
+             for (dnr = 0; dnr < has_drives[unr]; dnr++) {
+                 /* read info for each individual drive */
+                 drive = unit->drives[dnr];
+@@ -528,6 +529,7 @@
+                 case DRIVE_TYPE_8250:
+                 case DRIVE_TYPE_9000:
+                     unit->enable = 1;
++                    drive_cycle_invalidate();
+                     machine_drive_rom_setup_image(unr);
+                     drivemem_init(unit);
+                     resources_set_int_sprintf("Drive%iIdleMethod", unit->idling_method, unr + 8);
