@@ -1,8 +1,69 @@
 # Next PocketCHIP VICE 3.11 experiments
 
-Prioritize drive timing on disk workloads. Keep [cached drive dispatch](patches/mon-input/drive-cycle.patch)
-in the baseline and test each change separately. The [SDL2 results](README.md#pocketchip-comparison)
-show more presentations while a directory load still runs below real time.
+## Default to a diskless session on PocketCHIP
+
+For the common case of BASIC, cartridges and self-contained programs,
+start without hardware-level drive 8 emulation. VICE keeps the drive
+model configured. Make this a launcher choice local to PocketCHIP.
+Keep explicit user settings and snapshot drive state authoritative.
+
+```sh
+pocketchip-x64 +drive8truedrive
+pocketchip-x64 +drive8truedrive -autostartprgmode 1 -autostart standalone.prg
+```
+
+The plus disables hardware emulation. Mode 1 injects a PRG directly into
+RAM. VICE 3.11 normally builds a temporary disk for PRG autostart. Only
+use injection for programs that can start this way and need no later
+disk loads. A file extension alone cannot establish this.
+
+Offer a separate disk launch with `-drive8truedrive -drive8idle 0` for
+disk images, programs that load additional files and timing-sensitive
+software. Allow frame idle as an explicit option. For an in-session
+switch, enable the drive before loading the disk and allow it to reset.
+Avoid switching on the first IEC read or on a motor timeout. Software
+can probe an empty drive, and a stopped motor can coexist with running
+drive code. Enabling hardware emulation resets drive clocks.
+
+### Measurements on the installed package
+
+Use the shipping `pocketchip-vice` 3.11-2 launcher with PAL and sound
+enabled, without Revice patches. For each workload run the
+[pocketrechip benchmark](https://github.com/anarkiwi/pocketrechip/blob/main/tools/vice-bench.sh)
+for 20 million cycles per launch, alternating hardware emulation on,
+off, off, on. Use direct PRG injection in both scrolling variants with
+the BASIC program `10 PRINT 123456789:GOTO 10`.
+
+| Workload | Late updates skipped with drive 8 hardware on | Hardware off |
+|---|---:|---:|
+| BASIC prompt | 1,238 / 1,750 (70.7%) | 164 / 1,750 (9.4%) |
+| Scrolling PRG | 929 / 1,500 (61.9%) | 178 / 1,500 (11.9%) |
+
+All four exit screenshots showed the scrolling program. Each pair matched
+within its mode. The two modes captured different points in the scroll.
+This checks that the program ran without establishing cycle equivalence.
+
+Count skips over complete 250-frame windows only. VICE resets its
+measurement window on a sync reset. These counters do not measure
+physical display refreshes.
+
+### Proposed change inside VICE
+
+With [cached drive dispatch](patches/mon-input/drive-cycle.patch),
+`drive_cycle_hook` returns early when its cached count is zero. Test
+moving that guard inline at the x64 instruction loop. Only zero can
+skip the call. A negative count means configuration changed and must
+trigger a rebuild. Keep serial bus catch-up independent since a frame-idle
+drive can have a zero dispatch count and still require bus service.
+Compare against the same diskless launcher settings. Verify that drive
+activation, snapshot restoration and idle-mode changes take effect at
+the next instruction. Keep this change only if it adds a measurable gain.
+
+## Disk workloads
+
+Keep cached dispatch in the baseline when evaluating disk access.
+The [SDL2 results](README.md#pocketchip-comparison) show more presentations
+while a directory load still runs below real time.
 
 ## Where CPU time went
 
