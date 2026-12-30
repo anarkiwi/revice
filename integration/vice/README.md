@@ -47,7 +47,7 @@ goes idle. Standard and short messages can be tested in separate runs.
 
 ## PocketCHIP VICE 3.11 (SDL2)
 
-See the [disk workload profile and next proposals](pocketchip-next.md).
+See the [diskless session proposal and disk workload profile](pocketchip-next.md).
 
 The `pocketchip-vice` 3.11-2 package uses SDL2. Its `pocketchip-x64`
 launcher selects FastSID, mono ALSA at 44100 Hz, single size, no filter,
