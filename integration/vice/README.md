@@ -45,7 +45,53 @@ Run `awk -f integration/vice/check-asid.awk capture.txt` on the capture.
 It checks each register and value, including the last write when the SID
 goes idle. Standard and short messages can be tested in separate runs.
 
-## PocketCHIP trial with GTK3 OpenGL (VICE 3.11 r46552)
+## PocketCHIP VICE 3.11 (SDL2)
+
+The `pocketchip-vice` 3.11-2 package uses SDL2. Its `pocketchip-x64`
+launcher selects FastSID, mono ALSA at 44100 Hz, single size, no filter,
+fullscreen and vsync off. The GTK3 patch below has no effect on this build.
+[Earlier measurements](https://github.com/anarkiwi/pocketrechip/issues/18)
+cover 3.9. For the installed 3.11 baseline, run from pocketrechip with an
+idle desktop and device-local ROMs.
+
+```sh
+ssh pocketchip sudo -n bash -s -- 60000000 /usr/bin/pocketchip-x64 -pal \
+    < tools/vice-bench.sh
+```
+
+One 60-million-cycle PAL run on PocketCHIP with the stock 3.11-2 launcher
+took 62.62 seconds (97.25% overall). The eleven 250-frame samples reported
+171–187 skipped late updates each. Count successful presents separately
+before inferring displayed FPS from emulation speed.
+
+### Proposed SDL2 upload changes
+
+In [video_canvas_refresh](https://github.com/VICE-Team/svn-mirror/blob/1795d399fb1aab72633e32e611c9069b291bc902/vice/src/arch/sdl/video_sdl2.c#L841-L940),
+VICE converts pixels into a surface and uploads the entire surface to a
+streaming texture. First record the SDL2 driver, the fraction of full
+refreshes and time spent converting, uploading and presenting. Aggregate
+per reporting interval to limit logging overhead.
+
+* For full progressive x64 frames with unfiltered 1×1 output, test rendering
+  directly into a locked streaming texture using the returned pitch. Lock
+  only when the renderer writes every pixel. Recreate textures before locking.
+  Preserve the surface path on lock failure. After bypassing the surface,
+  rebuild it from the complete source before any partial refresh.
+* If partial updates dominate, keep the surface authoritative and upload
+  the dirty rectangle with its pixel offset and original pitch. VICE swaps
+  textures after each present, so include the previous refresh's damage
+  when updating the older texture. Initialize both textures with full uploads
+  and invalidate both after recreation or upload errors. Keep interlaced
+  output on the existing path.
+
+Test each change independently against the same package build. Compare
+pixel readbacks after disjoint updates, resize, menu transitions and a
+full-to-partial refresh. Alternate baseline and candidate in ABBA order
+with identical launcher flags, CPU governor and desktop. Compare paired
+PAL speeds and late updates on BASIC and a scrolling workload. Check audio
+underruns and CPU time per emulated second, especially at the speed cap.
+
+## Optional GTK3 OpenGL experiment (VICE 3.11 r46552)
 
 The optional [texture patch](patches/mon-input/texture-reuse.patch) keeps
 storage for each of the two field textures. A matching frame uses one
@@ -66,22 +112,3 @@ exercises the patched upload function with offscreen Mesa (libosmesa6-dev).
 It checks allocation calls and reads pixels back across resizes, field
 switches and context recreation. CI runs this separately from the headless
 build.
-
-[Earlier PocketCHIP timings](https://github.com/anarkiwi/pocketrechip/issues/18)
-cover 3.9. Establish a fresh baseline on an idle board using its local ROMs.
-Confirm both launches use GTK3 OpenGL with Lima and the same ALSA settings.
-From pocketrechip, substitute each installed binary in turn.
-
-```sh
-ssh pocketchip sudo -n bash -s -- 60000000 /opt/baseline/bin/x64 \
-    -default -pal -fullscreen -VICIIvsync +VICIIdsize -VICIIfilter 0 \
-    -sound -sounddev alsa -soundarg default -soundrate 22050 -soundoutput 1 \
-    < tools/vice-bench.sh
-```
-
-Alternate baseline and candidate in ABBA order over several sets, keeping
-the CPU governor and desktop constant. Compare paired PAL speeds and spread.
-Repeat with the same scrolling workload. Check displayed frames, audio
-underruns and visual output. At the speed cap, compare process CPU time per
-emulated second. Keep the patch optional until gains exceed run variation
-without extra skipped frames, audio glitches or rendering errors.
