@@ -1,12 +1,14 @@
 FROM debian:bookworm-slim AS deps
 RUN apt-get update && apt-get install -y --no-install-recommends \
     autoconf automake build-essential byacc dos2unix file flex libasound2-dev \
-    libcurl4-openssl-dev libpulse-dev libevdev-dev libglib2.0-dev libpng-dev pkg-config texinfo xa65 zlib1g-dev \
+    libcurl4-openssl-dev libpulse-dev libevdev-dev libglib2.0-dev libosmesa6-dev \
+    libpng-dev patch pkg-config texinfo xa65 zlib1g-dev \
     && rm -rf /var/lib/apt/lists/*
 
 FROM deps AS check
 WORKDIR /vice
 COPY . .
+RUN if test -f src/monitor/mon_input.h; then sh src/revice/integration/vice/test-texture.sh; fi
 RUN ./autogen.sh && ./configure --disable-arch --enable-headlessui --with-alsa \
     --disable-html-docs --disable-realdevice --disable-rs232 \
     && export MAKEFLAGS="-j$(nproc)" \
