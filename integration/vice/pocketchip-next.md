@@ -47,17 +47,20 @@ Count skips over complete 250-frame windows only. VICE resets its
 measurement window on a sync reset. These counters do not measure
 physical display refreshes.
 
-### Proposed change inside VICE
+### Diskless instruction loop
 
-With [cached drive dispatch](patches/mon-input/drive-cycle.patch),
-`drive_cycle_hook` returns early when its cached count is zero. Test
-moving that guard inline at the x64 instruction loop. Only zero can
-skip the call. A negative count means configuration changed and must
-trigger a rebuild. Keep serial bus catch-up independent since a frame-idle
-drive can have a zero dispatch count and still require bus service.
-Compare against the same diskless launcher settings. Verify that drive
-activation, snapshot restoration and idle-mode changes take effect at
-the next instruction. Keep this change only if it adds a measurable gain.
+The [drive patch](patches/mon-input/drive-cycle.patch) checks the number
+of enabled no-idle drives inline. Only zero skips the call. A negative
+count triggers a rebuild after configuration changes, including snapshot
+restoration. Serial bus catch-up stays independent so a frame-idle drive
+still receives service. The integration test counts dispatch calls and
+compares the resulting CPU and rotation events against upstream.
+
+On PocketCHIP, four 30-million-cycle BASIC runs using
+`-pal +drive8truedrive -warp` took 9.05 and 8.89 seconds with the
+[previous patch](https://github.com/anarkiwi/revice/blob/649338f/integration/vice/patches/mon-input/drive-cycle.patch)
+and 8.55 and 8.40 seconds with the inline guard, in ABBA order. That
+is 5.8% more throughput in warp mode. Normal playback is speed limited.
 
 ## Disk workloads
 

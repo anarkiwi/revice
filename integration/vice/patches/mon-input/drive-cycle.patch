@@ -14,7 +14,7 @@
 
 -/* This is called after every main CPU instruction
 +/* Negative until the next instruction after a drive configuration change. */
-+static int cycle_count = -1;
++int drive_cycle_count = -1;
 +static diskunit_context_t *cycle_unit;
 
 -   Updates the drives in each iteration of the main loop,
@@ -22,40 +22,40 @@
 -*/
 -void drive_cycle_hook(void)
 +void drive_cycle_invalidate(void)
-+{
-+    cycle_count = -1;
+ {
+-    unsigned int dnr, noidle = 0;
++    drive_cycle_count = -1;
 +}
 +
 +static void drive_cycle_rebuild(void)
- {
--    unsigned int dnr, noidle = 0;
++{
 +    unsigned int dnr;
 +
-+    cycle_count = 0;
++    drive_cycle_count = 0;
      for (dnr = 0; dnr < NUM_DISK_UNITS; dnr++) {
          diskunit_context_t *unit = diskunit_context[dnr];
 
          if (unit->enable && unit->idling_method == DRIVE_IDLE_NO_IDLE) {
 -            noidle++;
 +            cycle_unit = unit;
-+            cycle_count++;
++            drive_cycle_count++;
          }
      }
 -    if (noidle > 1) {
 -        drive_cpu_execute_in_step(maincpu_clk);
 +}
 +
-+void drive_cycle_hook(void)
++void drive_cycle_dispatch(void)
 +{
 +    unsigned int dnr;
 +
-+    if (cycle_count < 0) {
++    if (drive_cycle_count < 0) {
 +        drive_cycle_rebuild();
 +    }
-+    if (cycle_count == 0) {
++    if (drive_cycle_count == 0) {
 +        return;
 +    }
-+    if (cycle_count == 1) {
++    if (drive_cycle_count == 1) {
 +        diskunit_context_t *unit = cycle_unit;
 +        drive_t *drive = unit->drives[0];
 +
@@ -77,11 +77,22 @@
          drive_setup_context_for_unit(diskunit_context[unr], unr);
 --- a/src/drive/drive.h
 +++ b/src/drive/drive.h
-@@ -416,6 +416,7 @@
+@@ -415,7 +415,17 @@
+ void drive_cpu_execute_all(CLOCK clk_value);
  void drive_cpu_set_overflow(struct diskunit_context_s *drv);
  void drive_vsync_hook(void);
- void drive_cycle_hook(void);
+-void drive_cycle_hook(void);
++extern int drive_cycle_count;
 +void drive_cycle_invalidate(void);
++void drive_cycle_dispatch(void);
++
++static inline void drive_cycle_hook(void)
++{
++    if (drive_cycle_count != 0) {
++        drive_cycle_dispatch();
++    }
++}
++
  void drive_catch_up_hook(CLOCK clk_value);
  void drive_catch_up_one_hook(struct diskunit_context_s *unit, CLOCK clk_value);
  int drive_get_disk_drive_type(int dnr);
@@ -129,3 +140,17 @@
                      machine_drive_rom_setup_image(unr);
                      drivemem_init(unit);
                      resources_set_int_sprintf("Drive%iIdleMethod", unit->idling_method, unr + 8);
+--- a/src/c64/vsid-stubs.c
++++ b/src/c64/vsid-stubs.c
+@@ -1018,8 +1018,10 @@
+ {
+ }
+
+-void drive_cycle_hook(void)
++int drive_cycle_count;
++
++void drive_cycle_dispatch(void)
+ {
+ }
+
+ int drive_num_leds(unsigned int dnr)
