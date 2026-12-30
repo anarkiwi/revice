@@ -70,17 +70,17 @@ Apply [drive-cycle.patch](patches/mon-input/drive-cycle.patch) to the
 patch -F0 -p1 < src/revice/integration/vice/patches/mon-input/drive-cycle.patch
 ```
 
-The main CPU calls `drive_cycle_hook` after each instruction. Cache the
+The main CPU checks `drive_cycle_hook` inline after each instruction. Cache the
 number of enabled no-idle drives and the unit for the single-drive case.
 The next instruction rebuilds the selection after context creation, drive
 enable or disable, idle mode changes or snapshot restoration. Keep the
 synchronized multi-drive path and the order of CPU execution and disk
-rotation. When rebasing, check all writes to `enable` and `idling_method`,
+rotation. Rebuild all users of `drive.h` when applying the patch. When rebasing, check all writes to `enable` and `idling_method`,
 including snapshot reads through pointers.
 
 The 3.11 integration build compares the patched hook with the original for
 all 4,096 combinations of four units, two enable states and four idle modes.
-It checks the execution and rotation call sequence immediately after a
+It checks dispatch, execution and rotation immediately after a
 resource change and again with the cache populated.
 
 For measurements, add [sdl-profile.patch](patches/mon-input/sdl-profile.patch)

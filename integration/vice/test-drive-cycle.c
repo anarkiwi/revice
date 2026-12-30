@@ -45,6 +45,10 @@ static int drive_rom_loaded;
 static void driverom_initialize_traps(diskunit_context_t *unit) { (void)unit; }
 #include "candidate.inc"
 
+static unsigned dispatches;
+#define drive_cycle_dispatch() (dispatches++, drive_cycle_dispatch())
+#include "hook.inc"
+
 int main(void) {
   drive_t drives[NUM_DISK_UNITS];
   diskunit_context_t units[NUM_DISK_UNITS];
@@ -69,7 +73,9 @@ int main(void) {
       unsigned count = used;
       memcpy(expected, trace, count);
       used = 0;
+      dispatches = 0;
       drive_cycle_hook();
+      assert(dispatches == (pass == 0 || count != 0));
       assert(used == count && memcmp(expected, trace, used) == 0);
     }
   }

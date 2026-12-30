@@ -16,7 +16,7 @@ RUN ./autogen.sh && ./configure --disable-arch --enable-headlessui --with-alsa \
     && make -C src/drive drive.o drive-resources.o drive-snapshot.o \
     && make -C src/monitor \
     && make -C src/c64 psiddrv.h \
-    && make -C src/c64 libc64sc.a libvsid.a \
+    && make -C src/c64 libc64sc.a libvsid.a vsid-stubs.o c64cpu.o \
     && make -C src/arch/shared/sounddrv libsounddrv.a \
     && ar t src/monitor/libmonitor.a | grep -qx mon_keymatrix.o \
     && ar t src/monitor/libmonitor.a | grep -qx mon_video.o \
