@@ -1,0 +1,31 @@
+--- a/src/drive/rotation.c
++++ b/src/drive/rotation.c
+@@ -1006,16 +1006,24 @@
+     rptr->rotation_last_clk = clk;
+
+     tmp += ((long)dptr->wobble_factor * 1000000L) / 3200000L;
+-    tmp *= 30000UL;
+-    tmp /= dptr->rpm;
++    if (dptr->rpm != 30000) {
++        tmp *= 30000UL;
++        tmp /= dptr->rpm;
++    }
+     rpmscale = (unsigned long)(tmp);
+
+     while (delta > 0) {
+         tdelta = delta > 1000 ? 1000 : delta;
+         delta -= tdelta;
+         rptr->accum += rot_speed_bps[rptr->frequency][rptr->speed_zone] * tdelta;
+-        bits_moved += rptr->accum / rpmscale;
+-        rptr->accum %= rpmscale;
++        if (rptr->accum >= rpmscale) {
++            rptr->accum -= rpmscale;
++            ++bits_moved;
++            if (rptr->accum >= rpmscale) {
++                bits_moved += rptr->accum / rpmscale;
++                rptr->accum %= rpmscale;
++            }
++        }
+     }
+
+     if (dptr->read_write_mode) {

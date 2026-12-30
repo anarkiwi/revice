@@ -121,33 +121,68 @@ All four directory screenshots matched byte for byte. Keep this optional.
 The test covers one empty D64. Use `-drive8idle 0` for timing-sensitive
 loaders and multi-drive setups pending compatibility testing.
 
-## Proposed patches in test order
+## PocketCHIP 3.11-3 CPU trials
 
-1. **Remove redundant division in [simple 1541 rotation](https://github.com/VICE-Team/svn-mirror/blob/1795d399fb1aab72633e32e611c9069b291bc902/vice/src/drive/rotation.c#L989-L1019).**
-   The ARM build calls software division helpers. At the default 300 RPM
-   the scale calculation multiplies and divides by 30000. Use the integer
-   scale before those operations, retaining the exact wobble adjustment.
-   Keep the general calculation for other speeds. After advancing the bit
-   accumulator, handle zero crossings with a comparison and one crossing
-   with a subtraction. Use the existing quotient and remainder for longer
-   advances. Preserve the read and write side effects even if no bits moved.
-   Compare head position, accumulator, shift registers, byte-ready edges
-   and disk writes at every step across speed zones and snapshot restores.
-2. **Reduce [drive CPU scheduling](https://github.com/VICE-Team/svn-mirror/blob/1795d399fb1aab72633e32e611c9069b291bc902/vice/src/drive/drivecpu.c#L394-L433) overhead.**
-   Split clock advancement from the large instruction loop. For the
-   no-idle 1541, update the fractional accumulator, stop clock and last
-   clock even when the drive has already reached the new target. Enter
-   the interpreter only if instructions are due. Preserve the existing
-   last-clock write after execution on that path. Keep rotation and IEC
-   ordering unchanged. Compare drive instruction and bus traces through
-   reset, clock catch-up and two-drive transfers. Check ARM assembly for
-   extra register saves on the common path.
-3. **Inline inactive checks in the C64 instruction loop.**
-   First test link-time optimization and inspect the generated ARM code.
-   Look for calls to [CP/M dispatch](https://github.com/VICE-Team/svn-mirror/blob/1795d399fb1aab72633e32e611c9069b291bc902/vice/src/c64/cart/cpmcart.c#L282-L287)
-   when the Z80 is stopped and [autostart](https://github.com/VICE-Team/svn-mirror/blob/1795d399fb1aab72633e32e611c9069b291bc902/vice/src/autostart.c#L1632-L1659)
-   when idle. Preserve the reset-delay bookkeeping and test cartridge
-   activation, snapshot restore and autostart cancellation.
+Build with GCC `-flto=auto` in both CFLAGS and CXXFLAGS and link x64
+through the compiler driver. Keep the Cortex-A8 floating point options
+and the drive dispatch patch. The ARM disassembly of `maincpu_mainloop`
+shows the Z80 and autostart checks inlined. This keeps the existing
+reset-delay handling, cartridge state and snapshot paths.
+
+On an idle PocketCHIP with the ondemand governor, run 40 million PAL
+cycles at the BASIC prompt with `-warp`. Run the stock build, an
+experimental build with explicit inline guards for inactive CP/M and
+autostart, then the LTO build. Repeat in reverse order.
+
+| Build | Elapsed seconds | Throughput relative to stock |
+|---|---:|---:|
+| 3.11-3 | 11.32, 11.19 | 1.00 |
+| Explicit guards | 10.15, 10.35 | 1.10 |
+| LTO | 9.78, 9.78 | 1.15 |
+
+Use LTO alone for these checks. At normal speed, scrolling BASIC with
+sound enabled took 20.39 and 20.40 seconds per build for 20 million
+cycles in ABBA order. Late updates skipped were 10 of 2,000 for stock
+and 8 of 2,000 for LTO. This small difference does not establish an
+improvement in display cadence. Exit screenshots matched across builds
+within each workload.
+
+## Simple 1541 rotation
+
+The [rotation patch](patches/mon-input/rotation.patch) preserves the
+wobble adjustment and cancels the RPM scale at the default 300 RPM.
+A comparison handles no bit crossings. One subtraction handles the
+first crossing, leaving quotient and remainder for longer advances.
+The read and write paths still run when no bits move.
+
+Run `test-pocketchip.sh` from a clean VICE 3.11 source root. It compares
+the upstream and patched rotation functions after each step, including
+head position, byte-ready signals, shift registers and track contents.
+It covers both drive clocks, all four speed zones, different RPMs,
+wobble, missing tracks and advances across the cycle chunk boundary.
+
+Repeat the 12-million-cycle D64 directory workload above with drive 8
+at its default no-idle setting. The order was stock, rotation, rotation
+with LTO, then the reverse. The stock 3.11-3 build took 15.07 and 14.91
+seconds, rotation alone took 14.35 and 14.48 seconds, and rotation with
+LTO took 14.26 and 14.25 seconds. All directory screenshots matched.
+
+For a write check, use fresh copies of the same blank disk and pass
+`-keybuf '10 print 123456789\nsave"trial",8\n'` for 16 million cycles.
+Stock and rotation with LTO produced byte-identical disk images and
+screenshots. Verify the one-block PRG with `c1541 -list`.
+
+## Further drive experiments
+
+**Reduce [drive CPU scheduling](https://github.com/VICE-Team/svn-mirror/blob/1795d399fb1aab72633e32e611c9069b291bc902/vice/src/drive/drivecpu.c#L394-L433) overhead.**
+Split clock advancement from the large instruction loop. For the
+no-idle 1541, update the fractional accumulator, stop clock and last
+clock even when the drive has already reached the new target. Enter
+the interpreter only if instructions are due. Preserve the existing
+last-clock write after execution on that path. Keep rotation and IEC
+ordering unchanged. Compare drive instruction and bus traces through
+reset, clock catch-up and two-drive transfers. Check ARM assembly for
+extra register saves on the common path.
 
 Alternate baseline and candidate in ABBA order with the same profiling
 options. Include BASIC, scrolling, a disk read and a write to a disposable
