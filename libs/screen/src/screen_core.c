@@ -142,33 +142,12 @@ int screen_pack(const screen_inputs_t *in, uint8_t *buf, uint32_t buflen,
 
 /* ---- renderer ---- */
 
+static const char screencode_ascii[] =
+#include "screencodes.inc"
+    ;
+
 char screen_screencode_to_ascii(uint8_t sc) {
-  sc &= 0x7f; /* strip reverse-video */
-  if (sc == 0x00) {
-    return '@';
-  }
-  if (sc <= 0x1a) {
-    return (char)('A' + sc - 1);
-  }
-  if (sc == 0x1b) {
-    return '[';
-  }
-  if (sc == 0x1c) {
-    return '\\';
-  }
-  if (sc == 0x1d) {
-    return ']';
-  }
-  if (sc == 0x1e) {
-    return '^';
-  }
-  if (sc == 0x1f) {
-    return '_';
-  }
-  if (sc >= 0x20 && sc <= 0x3f) {
-    return (char)sc;
-  }
-  return '.';
+  return screencode_ascii[sc & 0x7f]; /* strip reverse-video */
 }
 
 static const char *vic_mode_name(uint8_t m) {

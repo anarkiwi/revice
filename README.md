@@ -288,3 +288,11 @@ Special keys outside the 8×8 matrix use VICE-specific identifiers.
 ```sh
 python libs/keymatrix/matrix.py > libs/keymatrix/src/matrix.inc
 ```
+
+### Screen codes
+
+Regenerate the ASCII of the screen codes with the retrochipformat version pinned in CI.
+
+```sh
+python libs/screen/screencodes.py > libs/screen/src/screencodes.inc
+```

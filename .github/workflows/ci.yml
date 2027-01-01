@@ -21,10 +21,11 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: Verify keyboard data
+      - name: Verify keyboard and screen code data
         run: |
-          pip install vice-driver==0.13.0
+          pip install vice-driver==0.13.0 retrochipformat==0.3.0
           python libs/keymatrix/matrix.py | diff -u libs/keymatrix/src/matrix.inc -
+          python libs/screen/screencodes.py | diff -u libs/screen/src/screencodes.inc -
       - name: configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
       - name: build
